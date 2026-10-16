@@ -34,7 +34,7 @@ module navic_sips_top #(
     parameter              LUT_SIG      = "rtl/weights/lut_sigmoid.hex",
     parameter              LUT_TANH     = "rtl/weights/lut_tanh.hex",
     parameter int unsigned SPI_CLK_DIV  = 1,             // SCLK = clk / 4
-    parameter int unsigned CLK_FREQ_HZ  = 33_000_000
+    parameter int unsigned CLK_FREQ_HZ  = 30_303_030     // 33 ns clock; sets the UART baud
 ) (
     input  wire        clk_i,
     input  wire        rst_ni,

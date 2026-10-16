@@ -32,9 +32,10 @@ PicoRV32 from a boot ROM.
 | Block testbenches | Each block against golden vectors from the Python model |
 | `tb_soc_bus` | 46 checks on the system bus and all eight targets |
 | System tests (6) | Firmware boots, loads weights, infers, publishes |
-| `tb_top` | The whole chip through its pins only, as the receiver sees it |
+| `tb_top` | The whole chip through its pins only, as the receiver sees it, including the self-test (passes on a good chip, fails on a corrupted gate table) and the debug UART lines |
 | `tb_scrub` | A weight bit corrupted while running is detected and repaired |
-| `tb/top/run_config.sh` | The firmware takes its margin, confidence scale and loop codes from the flash image |
+| `tb/top/run_config.sh` | The firmware takes its margin, confidence scale and loop codes from the flash image; an image without the self-test reference fails the self-test |
+| `python/ml/fixed_lstm.py` | Bit-exact Python model of the accelerator (64/64 golden vectors), used to compute the self-test reference |
 | `tb/accel` | The accelerator's clock gate: golden results, clock stops when idle, no glitches |
 | Gate-level, accelerator (`tb/gls/acc`) | The hardened accelerator netlist, clock tree and gate cell included |
 | Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists: same results as RTL (78 min) |

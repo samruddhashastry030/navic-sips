@@ -30,7 +30,9 @@ Two values per 32-bit SRAM word: even slot index in bits [15:0], odd in bits [31
 | 994 | SEVERE logit margin, Q8.8 |
 | 995 | confidence shift |
 | 996-998 | loop settings for NOMINAL, DEGRADED, SEVERE |
-| 999-1023 | zero padding |
+| 999 | self-test tag 0xB157 |
+| 1000-1002 | self-test reference logits |
+| 1003-1023 | zero padding |
 
 The config block (python/ml/config_block.py) holds firmware tunables that can change with the weights after tape-out.
 

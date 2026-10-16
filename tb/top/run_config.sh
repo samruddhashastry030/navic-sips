@@ -22,22 +22,23 @@ run () {   # name, image dir, iverilog defines...
   ( cd "$W" && python3 "$ROOT/tb/system/make_flash.py" "$img/weights.hex" >/dev/null )
   iverilog -g2012 "$@" -o "$W/t.vvp" "${SRC[@]}" 2>/dev/null
   echo "=== $name"
-  ( cd "$W" && vvp -n t.vvp ) | grep -E "accelerator logits|STATUS: class|STATUS: conf|LOOPCFG|SEVERE latched|irq pin|interrupt for class|PASS|FAIL"
+  ( cd "$W" && vvp -n t.vvp ) | grep -E "accelerator logits|STATUS: class|STATUS: conf|LOOPCFG|SEVERE latched|BIST|irq pin|interrupt for class|PASS|FAIL"
 }
 
 # 1. margin 8.0 (2048), confidence shift 4, loop codes 0x101 / 0x102 / 0x103
-mkdir -p "$W/cfg"; cp "$R/weights/weights.hex" "$R/weights/weights.bin" "$W/cfg/"
+mkdir -p "$W/cfg"; cp "$R"/weights/{weights.hex,weights.bin,lut_sigmoid.hex,lut_tanh.hex} "$W/cfg/"
 python3 "$ROOT/python/ml/config_block.py" "$W/cfg" --margin 8.0 --conf-shift 4 \
     --loop 0x101,0x102,0x103
 run "modified config block" "$W/cfg" -DCFG_MARGIN=2048 -DCFG_SHIFT=4 \
     -DCFG_LOOP0="32'h101" -DCFG_LOOP1="32'h102" -DCFG_LOOP2="32'h103"
 
-# 2. no config block: zero slots 992-998 (words 496-499)
+# 2. no config block and no self-test reference: zero slots 992-1003
+#    (words 496-501); the self-test must then report FAIL
 mkdir -p "$W/old"
 python3 - "$R/weights/weights.hex" "$W/old/weights.hex" <<'PY'
 import sys
 w = open(sys.argv[1]).read().split()
-for i in range(496, 500): w[i] = "00000000"
+for i in range(496, 502): w[i] = "00000000"
 open(sys.argv[2], "w").write("\n".join(w) + "\n")
 PY
-run "image without a config block (defaults)" "$W/old"
+run "image without a config block (defaults)" "$W/old" -DNO_KAT

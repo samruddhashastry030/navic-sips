@@ -280,7 +280,9 @@ def main():
             f.write("| %d | config version %d |\n" % (c0 + 1, config_block.CFG_VERSION))
             f.write("| %d | SEVERE logit margin, Q8.8 |\n" % (c0 + 2))
             f.write("| %d | confidence shift |\n" % (c0 + 3))
-            f.write("| %d-%d | loop settings for NOMINAL, DEGRADED, SEVERE |\n" % (c0 + 4, c1 - 1))
+            f.write("| %d-%d | loop settings for NOMINAL, DEGRADED, SEVERE |\n" % (c0 + 4, c0 + 6))
+            f.write("| %d | self-test tag 0x%04X |\n" % (c0 + 7, config_block.KAT_TAG))
+            f.write("| %d-%d | self-test reference logits |\n" % (c0 + 8, c1 - 1))
             f.write("| %d-%d | zero padding |\n\n" % (c1, SRAM_SLOTS - 1))
             f.write("The config block (python/ml/config_block.py) holds firmware "
                     "tunables that can change with the weights after tape-out.\n\n")

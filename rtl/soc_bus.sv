@@ -196,6 +196,13 @@ module soc_bus #(
 
   // Read-to-clear strobes, asserted only for a genuine read of that address.
   wire rd_sicu_s4   = take && !is_wr && (region == R_SICU) && (off == 8'h08);
+  wire rd_hostctrl  = take && !is_wr && (region == R_SYS)  && (off == 8'h10);
+
+  // The host's self-test request (CTRL.BIST) arrives as a one-cycle pulse,
+  // which a polling CPU would almost always miss. It is held here until the
+  // firmware reads SYS+0x10, which returns it in bit 2 and clears it. A new
+  // request in the same cycle as that read is kept.
+  reg bist_req_q;
   wire rd_accel_l2  = take && !is_wr && (region == R_ACCL) && (off == 8'h10);
 
   // -------------------------------------------------------------------------
@@ -213,7 +220,7 @@ module soc_bus #(
         8'h08: reg_rdata = {23'd0, loop_band_pref_o, loop_t_coh_o,
                             loop_fll_en_o, loop_pll_bw_o};
         8'h0C: reg_rdata = {16'd0, s4_report_o};
-        8'h10: reg_rdata = {28'd0, host_ctrl_i};
+        8'h10: reg_rdata = {28'd0, host_ctrl_i[3], bist_req_q, host_ctrl_i[1:0]};
         default: ;
       endcase
       R_SPI: case (off)
@@ -247,6 +254,7 @@ module soc_bus #(
   always_ff @(posedge clk_i) begin
     if (!rst_ni) begin
       state_q          <= S_IDLE;
+      bist_req_q       <= 1'b0;
       mem_ready_o      <= 1'b0;
       mem_rdata_o      <= 32'd0;
       pend_region_q    <= 4'd0;
@@ -288,6 +296,9 @@ module soc_bus #(
       mem_ready_o   <= 1'b0;
       idx_valid_o   <= 1'b0;
       pred_valid_o  <= 1'b0;
+      bist_done_o   <= 1'b0;   // one-cycle pulse per firmware write, so
+                               // navic_sips_regs raises IRQST bit 2 once and
+                               // a host clear is not undone by a held level
       spi_start_o   <= 1'b0;
       uart_valid_o  <= 1'b0;
       accel_start_o <= 1'b0;
@@ -303,6 +314,8 @@ module soc_bus #(
 
       // Sticky flags: set on the block's pulse, cleared on the result read.
       // Set is written after clear so a coincident new result wins.
+      if (rd_hostctrl)       bist_req_q   <= 1'b0;
+      if (host_ctrl_i[2])    bist_req_q   <= 1'b1;
       if (rd_sicu_s4)        s4_valid_q   <= 1'b0;
       if (sicu_s4_valid_i)   s4_valid_q   <= 1'b1;
       if (rd_accel_l2)       accel_done_q <= 1'b0;

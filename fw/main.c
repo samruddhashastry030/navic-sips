@@ -194,13 +194,22 @@ static void infer(int16_t *l0, int16_t *l1, int16_t *l2)
     lstm_sw(x, x, l0, l1, l2);
 }
 #else
-static void infer(int16_t *l0, int16_t *l1, int16_t *l2)
+/* Self-test input, both features: ((37 t) mod 256) - 128 in Q8.8. Must match
+ * python/ml/config_block.py kat_input(), which computes the reference. */
+static uint16_t kat_x(uint32_t t)
+{
+    return (uint16_t)(int16_t)((int32_t)((37u * t) & 0xFFu) - 128);
+}
+
+/* One accelerator run: over the S4 history, or over the self-test input. */
+static void accel_run(int kat, int16_t *l0, int16_t *l1, int16_t *l2)
 {
     ACCEL_CTRL = 1u;
     for (uint32_t t = 0; t < HIST_LEN; t++) {
-        uint16_t f = (uint16_t)normalise(hist[(hist_head + t) % HIST_LEN]);
+        uint16_t f = kat ? kat_x(t)
+                         : (uint16_t)normalise(hist[(hist_head + t) % HIST_LEN]);
         while (ACCEL_STATUS & ACCEL_ST_PENDING) ;
-        ACCEL_FEAT = ((uint32_t)f << 16) | f;   /* same S4 on both inputs */
+        ACCEL_FEAT = ((uint32_t)f << 16) | f;   /* same value on both inputs */
     }
     while (!(ACCEL_STATUS & ACCEL_ST_DONE)) ;
     uint32_t a = ACCEL_LOGIT01;
@@ -209,7 +218,53 @@ static void infer(int16_t *l0, int16_t *l1, int16_t *l2)
     *l1 = (int16_t)(a >> 16);
     *l2 = (int16_t)(b & 0xFFFFu);
 }
+
+static void infer(int16_t *l0, int16_t *l1, int16_t *l2)
+{
+    accel_run(0, l0, l1, l2);
+}
 #endif
+
+/* ---- debug UART: short status lines for bring-up, 115,200 baud ------- */
+static void uart_puts(const char *p)
+{
+    while (*p) {
+        while (UART_STATUS & 1u) ;
+        UART_TX = (uint8_t)*p++;
+    }
+}
+
+/* ---- self-test, on the host's CTRL.BIST --------------------------------
+ * Passes when (1) the weight SRAM still matches the checksum taken at load,
+ * and (2) the accelerator, run on the fixed self-test input, returns exactly
+ * the reference logits stored in the image (slots 999-1002, written by
+ * python/ml/config_block.py from the same weights). Together that exercises
+ * the SRAM, both its ports, the accelerator and its gate tables. Runs between
+ * S4 windows, ~0.1 M cycles; the result is pulsed to navic_sips_regs, which
+ * latches BIST_DONE / BIST_PASS and raises IRQST bit 2. */
+#define KAT_SLOT  999u
+#define KAT_TAG   0xB157u
+
+static void bist(void)
+{
+    uint32_t pass = scrub_ok();
+#ifndef SW_LSTM
+    volatile const uint32_t *w = (volatile const uint32_t *)WSRAM_BASE + KAT_SLOT / 2;
+    if ((w[0] >> 16) != KAT_TAG) {
+        pass = 0;                               /* image has no reference */
+    } else {
+        int16_t l0, l1, l2;
+        accel_run(1, &l0, &l1, &l2);
+        pass = pass
+            && (((uint32_t)(uint16_t)l1 << 16) | (uint16_t)l0) == w[1]
+            && (uint16_t)l2 == (w[2] & 0xFFFFu);
+    }
+#endif
+    uint32_t keep = SYS_STATUS & SYS_ST_WEIGHTS_READY;
+    SYS_STATUS = keep | SYS_ST_BIST_DONE | (pass ? SYS_ST_BIST_PASS : 0u);
+    SYS_STATUS = keep;                          /* a pulse: regs latch it */
+    uart_puts(pass ? "BIST pass\n" : "BIST FAIL\n");
+}
 
 /* Logit-margin rule, measured at 0.0093 F1 below the softmax threshold. */
 static uint32_t classify(int16_t l0, int16_t l1, int16_t l2, uint32_t *conf)
@@ -247,10 +302,12 @@ int main(void)
         ok = load_weights();
     if (!ok) {
         SYS_STATUS = SYS_ST_WEIGHTS_FAULT;      /* never becomes ready */
+        uart_puts("SIPS1 flash fault\n");
         for (;;) ;
     }
     read_header();
     read_config();
+    uart_puts("SIPS1 up\n");
 #if defined(SW_LSTM) && defined(LSTM_ACC32)
     if (!lstm_sw_acc32_ok()) {                  /* image too wide for int32 */
         SYS_STATUS = SYS_ST_WEIGHTS_FAULT;
@@ -263,7 +320,14 @@ int main(void)
     uint16_t last = 0;
 
     for (;;) {
-        while (!(SICU_STATUS & SICU_ST_VALID)) ;
+        /* Serve a self-test request, then wait for the next S4 window,
+         * still serving requests. Checked at least once per window even if
+         * one is already waiting. Reading SYS_HOSTCTRL clears the latched
+         * request (soc_bus). */
+        do {
+            if (SYS_HOSTCTRL & HC_BIST)
+                bist();
+        } while (!(SICU_STATUS & SICU_ST_VALID));
 
         /* A corrupted SRAM: stop vouching for results at once -- the host
          * sees not-ready and safe loop settings -- then reload from flash.
@@ -284,6 +348,7 @@ int main(void)
             }
             read_header();
             read_config();
+            uart_puts("SIPS1 reloaded\n");
         }
         uint32_t st = SICU_STATUS;
         uint16_t s4 = (uint16_t)SICU_S4;        /* read clears valid */

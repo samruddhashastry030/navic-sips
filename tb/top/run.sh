@@ -16,7 +16,7 @@ iverilog -g2012 -o top.vvp tb_top.sv sram_models.sv \
   "$R/spi_master.sv" "$R/uart_tx.sv" "$R/sicu.sv" "$R/lstm_accel.sv" \
   "$R/cpu_core.sv" "$R/acc_core.sv" \
   "$R/third_party/picorv32.v" 2>/dev/null
-vvp -n top.vvp | grep -E "===|pass|FAIL|PASS|logits|STATUS =|INDEX|ready pin rose"
+vvp -n top.vvp | grep -E "===|pass|FAIL|PASS|logits|STATUS =|INDEX|ready pin rose|UART|self-test"
 
 echo
 echo "=== weight scrub: a bit goes bad while running ==="

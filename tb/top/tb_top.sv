@@ -147,6 +147,32 @@ module tb_top;
 
   // ---- checks ----------------------------------------------------------------
   integer errors = 0, cyc = 0, cyc_ready = 0;
+
+  // ---- debug UART receiver on uart_tx_o: 8N1, divisor 263 clocks per bit
+  // (CLK_FREQ_HZ 30,303,030 / 115,200). Prints each line the firmware sends.
+  localparam integer UART_DIV = 263;
+  reg [8*40-1:0] u_line = 0;
+  reg [7:0]      u_byte;
+  integer        u_i, u_lines = 0;
+  reg            u_up = 0, u_bist_pass = 0, u_bist_fail = 0, u_reloaded = 0;
+  always begin
+    @(negedge uart_tx);
+    if (rst_n === 1'b1) begin
+      repeat (UART_DIV / 2) @(posedge clk);            // middle of the start bit
+      for (u_i = 0; u_i < 8; u_i = u_i + 1) begin
+        repeat (UART_DIV) @(posedge clk); u_byte[u_i] = uart_tx;
+      end
+      repeat (UART_DIV) @(posedge clk);                // stop bit
+      if (u_byte == 8'h0A) begin
+        $display("       UART: \"%0s\" (cycle %0d)", u_line, cyc);
+        if (u_line == "SIPS1 up")       u_up = 1;
+        if (u_line == "BIST pass")      u_bist_pass = 1;
+        if (u_line == "BIST FAIL")      u_bist_fail = 1;
+        if (u_line == "SIPS1 reloaded") u_reloaded = 1;
+        u_line = 0; u_lines = u_lines + 1;
+      end else u_line = {u_line[8*39-1:0], u_byte};
+    end
+  end
   always @(posedge clk) cyc = cyc + 1;
   task automatic chk(input [511:0] what, input [31:0] got, input [31:0] exp);
     if (got !== exp) begin
@@ -187,6 +213,18 @@ module tb_top;
   localparam [31:0] LOOP_SAFE = 32'h033;   // PLL 3, FLL 0, T_coh 3, band 0
 
   reg [31:0] v, st;
+
+  // Wait for a self-test result: BIST_DONE is cleared by the request and set
+  // by the firmware's result pulse.
+  task automatic bist_wait(output [31:0] s);
+    integer t0;
+    begin
+      t0 = cyc;
+      s = 0;
+      while (!s[10] && cyc < t0 + 2_000_000) hrd(A_STATUS, s);
+      $display("       self-test result after %0d cycles: STATUS = %h", cyc - t0, s);
+    end
+  endtask
   initial begin
     repeat (5) @(posedge clk); rst_n = 1;
     repeat (5) @(posedge clk);
@@ -237,6 +275,57 @@ module tb_top;
       chk("no SEVERE interrupt for class < 2", v[0], 0);
       chk("irq pin quiet", irq, 0);
     end
+
+    chk("UART: boot message \"SIPS1 up\"", u_up, 1);
+
+    $display("\n=== self-test (CTRL.BIST) ===");
+    hwr(A_IRQEN, 32'h4);                        // only the BIST-done interrupt
+    hwr(A_IRQST, 32'h7);
+    hwr(A_CTRL, 32'h4);                         // BIST: write-1 pulse
+    bist_wait(st);
+    chk("BIST: done", st[10], 1);
+`ifdef NO_KAT
+    // An image without the self-test reference (an older export): the
+    // accelerator cannot be checked, so the self-test must report FAIL.
+    chk("BIST without a reference in the image: FAIL", st[11], 0);
+`else
+    chk("BIST: pass", st[11], 1);
+`endif
+    hrd(A_IRQST, v);  chk("IRQST: BIST done latched", v[2], 1);
+    chk("irq pin asserted on BIST done", irq, 1);
+    hwr(A_IRQST, 32'h4);
+    hrd(A_IRQST, v);  chk("IRQST: BIST done cleared by write-1", v[2], 0);
+    chk("irq pin released", irq, 0);
+`ifdef NO_KAT
+    wait (u_bist_fail === 1'b1 || cyc > cyc_ready + 3_000_000);
+    chk("UART: \"BIST FAIL\"", u_bist_fail, 1);
+`else
+    wait (u_bist_pass === 1'b1 || cyc > cyc_ready + 3_000_000);
+    chk("UART: \"BIST pass\"", u_bist_pass, 1);
+`endif
+`ifndef GLS
+`ifndef NO_KAT
+    // The self-test must FAIL on a broken chip -- and on the kind of fault it
+    // exists for: one the SRAM scrub cannot see. Corrupt the middle of the
+    // accelerator's sigmoid table (inputs near 0), request a self-test, then
+    // repair the table and check it passes again.
+    for (u_i = 100; u_i < 156; u_i = u_i + 1)
+      dut.u_acc.u_lstm.lut_sigmoid[u_i] = dut.u_acc.u_lstm.lut_sigmoid[u_i] + 16'sd8;
+    hwr(A_CTRL, 32'h4);
+    bist_wait(st);
+    chk("BIST on a corrupted gate table: done", st[10], 1);
+    chk("BIST on a corrupted gate table: FAIL", st[11], 0);
+    wait (u_bist_fail === 1'b1 || cyc > cyc_ready + 4_000_000);
+    chk("UART: \"BIST FAIL\"", u_bist_fail, 1);
+    for (u_i = 100; u_i < 156; u_i = u_i + 1)
+      dut.u_acc.u_lstm.lut_sigmoid[u_i] = dut.u_acc.u_lstm.lut_sigmoid[u_i] - 16'sd8;
+    hwr(A_CTRL, 32'h4);
+    bist_wait(st);
+    chk("BIST after the repair: pass", st[11], 1);
+`endif
+`endif
+    hwr(A_IRQST, 32'h7);
+    hwr(A_IRQEN, 32'h1);
 
     $display("\n=== host fail-safe: software bypass ===");
     hwr(A_CTRL, 32'h2);                         // BYPASS

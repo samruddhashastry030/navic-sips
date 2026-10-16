@@ -59,6 +59,7 @@
 #define SYS_LOOP       REG32(SYS_BASE + 0x08)  /* W: loop settings, packed below */
 #define SYS_S4         REG32(SYS_BASE + 0x0C)  /* W: [15:0] S4 -> host INDEX */
 #define SYS_HOSTCTRL   REG32(SYS_BASE + 0x10)  /* R: host's CTRL outputs */
+#define HC_BIST              (1u << 2)  /* self-test requested; cleared by the read */
 
 #define SYS_ST_WEIGHTS_READY (1u << 0)  /* -> weights_ready_i; gates ready_pin */
 #define SYS_ST_WEIGHTS_FAULT (1u << 1)  /* -> weights_fault_i */

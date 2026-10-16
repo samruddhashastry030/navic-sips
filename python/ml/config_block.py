@@ -27,19 +27,35 @@ Patch an existing export without retraining:
 import argparse
 import os
 
+import fixed_lstm
+
 CFG_SLOT = 992
 CFG_TAG = 0xC0F1
 CFG_VERSION = 1
-CFG_SLOTS = 7
+CFG_SLOTS = 11
+KAT_TAG = 0xB157
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 DEFAULT_MARGIN = 0.25                  # derive_margin.py, shipping L1-only model
 DEFAULT_CONF_SHIFT = 6                 # one confidence step per 0.25 of margin
 DEFAULT_LOOP = (0x020, 0x021, 0x01B)   # LOOP(0,0,2,0) LOOP(1,0,2,0) LOOP(3,1,1,0)
 
 
+def kat_input():
+    """Self-test input, both features: x[t] = ((37 t) mod 256) - 128, Q8.8.
+    fw/main.c kat_x() generates the same sequence."""
+    return [((37 * t) & 0xFF) - 128 for t in range(fixed_lstm.SEQ_LEN)]
+
+
+def kat_logits(slots, lut_dir=None):
+    luts = fixed_lstm.load_luts(lut_dir or os.path.join(ROOT, "rtl", "weights"))
+    x = kat_input()
+    return fixed_lstm.logits(slots, x, x, luts)
+
+
 def config_slots(margin=DEFAULT_MARGIN, conf_shift=DEFAULT_CONF_SHIFT,
                  loop=DEFAULT_LOOP):
-    """The block as seven 16-bit slot values (unsigned)."""
+    """The tunables as seven 16-bit slot values (unsigned)."""
     m = int(round(margin * 256))
     if not -32768 <= m <= 32767:
         raise ValueError("margin %.4f does not fit Q8.8" % margin)
@@ -50,15 +66,19 @@ def config_slots(margin=DEFAULT_MARGIN, conf_shift=DEFAULT_CONF_SHIFT,
     return [CFG_TAG, CFG_VERSION, m & 0xFFFF, conf_shift] + list(loop)
 
 
-def apply(slots, **kw):
-    """Write the block into a list/array of 1024 slots (in place)."""
+def apply(slots, lut_dir=None, **kw):
+    """Write the block into a list/array of 1024 slots (in place), including
+    the self-test reference computed from the weights already in slots."""
     if len(slots) < CFG_SLOT + CFG_SLOTS:
         raise ValueError("image too short for the config block")
     if any(int(s) != 0 for s in slots[CFG_SLOT:CFG_SLOT + CFG_SLOTS]) \
             and int(slots[CFG_SLOT]) & 0xFFFF != CFG_TAG:
         raise ValueError("slots %d-%d are not padding: the model has grown "
                          "into the config block" % (CFG_SLOT, CFG_SLOT + CFG_SLOTS - 1))
-    for i, v in enumerate(config_slots(**kw)):
+    vals = config_slots(**kw)
+    kat = kat_logits(slots, lut_dir)
+    vals += [KAT_TAG] + [v & 0xFFFF for v in kat]
+    for i, v in enumerate(vals):
         slots[CFG_SLOT + i] = v
     return slots
 
@@ -69,14 +89,14 @@ def _patch(out_dir, **kw):
     slots = []
     for w in words:
         slots += [w & 0xFFFF, w >> 16]
-    apply(slots, **kw)
+    apply(slots, lut_dir=out_dir, **kw)
     words = [(slots[i] & 0xFFFF) | ((slots[i + 1] & 0xFFFF) << 16)
              for i in range(0, len(slots), 2)]
     with open(hex_path, "w") as f:
         f.write("".join("%08X\n" % w for w in words))
     with open(os.path.join(out_dir, "weights.bin"), "wb") as f:
         f.write(b"".join(w.to_bytes(4, "little") for w in words))
-    return config_slots(**kw)
+    return [int(v) & 0xFFFF for v in slots[CFG_SLOT:CFG_SLOT + CFG_SLOTS]]
 
 
 def main():

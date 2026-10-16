@@ -46,7 +46,7 @@ nothing in rev 1, section 9 says so.
 | `irq_o` | out | 1 | Interrupt to the host, active high, level |
 | `ready_pin_o` | out | 1 | High when the chip is giving advice (weights loaded, not bypassed) |
 | `fault_pin_o` | out | 1 | High if the weight image could not be loaded |
-| `uart_tx_o` | out | 1 | Debug UART transmit (unused in rev 1, section 9) |
+| `uart_tx_o` | out | 1 | Debug UART transmit, 115,200 baud 8N1, idle high (section 8) |
 
 Pads, I/O ring and power pins depend on the shuttle and are not yet part of
 the design.
@@ -84,9 +84,9 @@ constraint is a placeholder (`docs/chip-results.md`, section 5).
 
 | Bit | Name | Meaning |
 |---|---|---|
-| 0 | ENABLE | Stored and readable; no effect in rev 1 (section 9) |
+| 0 | ENABLE | Reserved. Stored and readable; no effect in rev 1. Write 0 |
 | 1 | BYPASS | Software fail-safe; ORed with `bypass_pin_i` |
-| 2 | BIST | Write 1 to pulse self-test start; not stored; no self-test in rev 1 (section 9) |
+| 2 | BIST | Write 1 to request a self-test (section 7); not stored, reads back 1 until the firmware takes the request |
 | 3 | SOFTRST | Write 1 to restart the CPU and datapath; not stored. Clears STATUS, INDEX and the published result; CTRL, IRQEN and IRQST keep their values. The firmware reboots and reloads the weights |
 
 **STATUS (0x08)**
@@ -99,8 +99,8 @@ constraint is a placeholder (`docs/chip-results.md`, section 5).
 | 7 | BYPASS | Bypass active, by pin or by CTRL.BYPASS |
 | 8 | WEIGHTS_READY | Weight image loaded and verified |
 | 9 | WEIGHTS_FAULT | Weight image failed to load after 3 tries |
-| 10 | BIST_DONE | Never set in rev 1 |
-| 11 | BIST_PASS | Never set in rev 1 |
+| 10 | BIST_DONE | A self-test has finished since the last CTRL.BIST request |
+| 11 | BIST_PASS | Result of that self-test, valid when BIST_DONE is 1 |
 
 **LOOPCFG (0x10)**
 
@@ -130,7 +130,7 @@ NOMINAL / DEGRADED / SEVERE.
 |---|---|
 | 0 | SEVERE published (not raised in bypass) |
 | 1 | Weight load fault |
-| 2 | Self-test done (never in rev 1) |
+| 2 | Self-test done |
 
 `irq_o = |(IRQST & IRQEN)`, forced low in bypass. A new event setting a bit
 wins over a clear written in the same cycle.
@@ -195,9 +195,26 @@ previous S4.
 | Weight image will not load | WEIGHTS_FAULT, `fault_pin_o` high, IRQST bit 1; no forecasts |
 | Weight SRAM corrupted while running | Safe LOOPCFG, then `ready_pin_o` low, until the image is reloaded and verified; the S4 history is kept |
 
+**Self-test.** Writing CTRL.BIST asks the firmware for a self-test; it
+clears BIST_DONE and is served between windows. The self-test passes when
+both:
+
+1. the weight SRAM still matches the checksum taken when it was loaded, and
+2. the accelerator, run on a fixed input (both features
+   `((37 t) mod 256) - 128`, Q8.8, t = 0-31), returns exactly the reference
+   logits stored in the image (slots 999-1002, section 8).
+
+That exercises the weight SRAM through both its ports, the accelerator and
+its gate tables, including faults the SRAM checksum cannot see. The
+firmware then sets BIST_DONE and BIST_PASS and raises IRQST bit 2. In the
+chip test bench it took about 0.13 M cycles (4 ms), or about 0.25 M (8 ms)
+when the request arrived while a forecast was being computed. Forecasting
+carries on as normal. An image without the reference (no tag in slot 999)
+always fails the self-test, because the accelerator cannot be checked.
+
 ---
 
-## 8. Flash image
+## 8. Flash image and debug UART
 
 Bytes 0-2,047: 512 little-endian 32-bit words, two signed Q8.8 values per
 word, even slot in the low half. Bytes 2,048-2,051: checksum, little-endian,
@@ -214,26 +231,38 @@ word, even slot in the low half. Bytes 2,048-2,051: checksum, little-endian,
 | 994 | SEVERE logit margin, Q8.8 |
 | 995 | Confidence shift, 0-15 |
 | 996-998 | LOOPCFG for NOMINAL, DEGRADED, SEVERE |
-| 999-1023 | Zero |
+| 999 | Self-test tag 0xB157 |
+| 1000-1002 | Self-test reference logits 0, 1, 2, signed Q8.8 (section 7) |
+| 1003-1023 | Zero |
 
 An image without the tag runs on the firmware's defaults (section 3,
 section 6). Build images with `python/ml/export_weights.py`; change the
-config of an existing image with `python/ml/config_block.py`.
+config of an existing image with `python/ml/config_block.py`. Both compute
+the self-test reference from the image's own weights with
+`python/ml/fixed_lstm.py`, a bit-exact model of the accelerator, so it is
+always consistent with the weights it ships with.
+
+**Debug UART.** `uart_tx_o` sends short status lines at 115,200 baud, 8N1
+(divisor 263 from the 30.3 MHz clock, +0.02%), each ending in a newline:
+
+| Line | When |
+|---|---|
+| `SIPS1 up` | Weights loaded and verified, config read; S4 measurement starts next |
+| `SIPS1 flash fault` | Weight image would not load after 3 tries |
+| `SIPS1 reloaded` | Weight SRAM was corrupted and has been reloaded |
+| `BIST pass` / `BIST FAIL` | A self-test finished |
+
+The UART is for bring-up only; the host should rely on the registers.
 
 ---
 
 ## 9. Rev 1 limitations
 
-- **CTRL.ENABLE and CTRL.BIST do nothing.** The firmware does not read the
-  host control bits, so ENABLE is stored but ignored, and BIST_DONE /
-  BIST_PASS never set. Either implement them in firmware before tape-out or
-  document them as reserved.
+- **CTRL.ENABLE is reserved.** It is stored but has no effect; the chip
+  always runs. Hold the chip in reset or set BYPASS to stop advice.
 - **sigma-phi is not computed.** INDEX[31:16] is always 0.
-- **The UART is unused,** and its baud divisor assumes a 33 MHz clock
-  (`CLK_FREQ_HZ` in `navic_sips_top.sv`) while the chip runs at 30.3 MHz,
-  so 115,200 baud would come out about 8% slow, likely too far for a UART
-  receiver. Fix `CLK_FREQ_HZ` before tape-out if the UART is to be used
-  for bring-up.
+- **The self-test does not cover the CPU, the SICU or the boot ROM**
+  beyond what running the self-test itself needs.
 - **Interface timing and loop codes** are placeholders until agreed with
   the receiver side (sections 2 and 3).
 - **Pads and I/O** depend on the shuttle (section 1).
