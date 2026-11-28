@@ -79,7 +79,7 @@ placed with the two SRAMs on the chip top. Current run: RUN_hier8 (28 Nov
 | Clock | 33 ns (~30 MHz) |
 | Setup, worst corner | **+2.89 ns** |
 | Hold, worst corner | **+0.096 ns** |
-| Power | **~36 mW** (tt, default activity; see note) |
+| Power | **~36 mW** (tt; 29-42 mW across the nine corners; default activity, see note) |
 | KLayout DRC / LVS / antenna | **0 / 0 / 0** |
 | Max-slew / max-cap warnings | 57 / 9 (not signoff errors; RUN_hier4 had 98 / 21) |
 
@@ -89,11 +89,23 @@ tt): **3.28 mW while computing, 66 uW idle** with its clock gated. A
 forecast takes 3.3 ms, about **11 uJ**. Of the idle 66 uW, nearly all is
 eight clock buffers ahead of the gate cell (~7 uW each).
 
+**CPU power, measured.** Same method on the CPU macro inside the
+whole-chip gate-level run (`tb/gls/chip/run.sh power`, cycles
+400,000-420,000, firmware in its main loop, tt): **7.07 mW** -- flip-flops
+3.46 mW, clock tree 2.89 mW, logic 0.72 mW, leakage 0.2 uW. About 90% is
+the clock itself, so it is nearly the same whether the code computes or
+polls. The CPU never sleeps today; on the real chip it waits for over
+99.9% of each 10 s window, so a CPU clock gate would save roughly 6-7 mW.
+
 Power note: the 39.5 uW previously listed here was wrong. The post-route
 report of the earlier hierarchical run (RUN_hier2, 57-openroad-stapostpnr,
 nom_tt_025C_1v80) gives 36.5 mW total: clock tree 4.4 mW, flip-flops 5.0 mW,
 combinational 24.2 mW, macros 2.9 mW, leakage 28 uW. Activity is the tool's
 default, not a real workload; a VCD-driven report will refine it.
+RUN_hier8 gives 36.56 mW at nom_tt_025C_1v80 and 29.3-42.1 mW across the
+nine corners (lowest at ss/100 C/1.60 V, highest at ff/-40 C/1.95 V). The
+single `power__total` in LibreLane's metrics.json, 42.09 mW, is that
+highest corner.
 
 Magic DRC reports ~8.4 million violations, all inside the vendor SRAM
 macros: it does not apply the foundry's bitcell rule exemptions. The count
