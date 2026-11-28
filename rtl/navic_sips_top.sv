@@ -316,17 +316,50 @@ module navic_sips_top #(
   // SRAM macros. Power is connected by the flow (PDN_MACRO_CONNECTIONS), so
   // there are no power pins here -- unchanged from the floorplan experiment.
   // -------------------------------------------------------------------------
+  // Address and write-mask pins: the SRAM's timing model limits their input
+  // transition to 0.04 ns, below what any SKY130 buffer can drive through a
+  // routed wire (best ~0.043 ns at 10 fF). OpenROAD's post-routing repair
+  // stops the whole run (RSZ-0090) when it meets such a pin on a net it is
+  // repairing, and these pins share nets with the CPU address bus. In the
+  // layout build each pin therefore gets its own buffer and its own short net,
+  // both named sram_pin_*, which the flow leaves alone (RSZ_DONT_TOUCH_RX in
+  // flow/librelane/hier/make_configs.py); the bus behind the buffers is
+  // repaired as normal. Simulation connects the pins directly.
+  wire [8:0] sram_pin_wa0, sram_pin_wa1;
+  wire [3:0] sram_pin_wwm, sram_pin_dwm;
+  wire [7:0] sram_pin_da0;
+`ifdef NAVIC_HIER
+  genvar gp;
+  for (gp = 0; gp < 9; gp = gp + 1) begin : g_sram_pin_a9
+    (* keep *) sky130_fd_sc_hd__buf_4 sram_pin_buf_wa0 (.A(wram_addr0[gp]), .X(sram_pin_wa0[gp]));
+    (* keep *) sky130_fd_sc_hd__buf_4 sram_pin_buf_wa1 (.A(wram_addr1[gp]), .X(sram_pin_wa1[gp]));
+  end
+  for (gp = 0; gp < 8; gp = gp + 1) begin : g_sram_pin_a8
+    (* keep *) sky130_fd_sc_hd__buf_4 sram_pin_buf_da0 (.A(dram_addr[gp]), .X(sram_pin_da0[gp]));
+  end
+  for (gp = 0; gp < 4; gp = gp + 1) begin : g_sram_pin_m4
+    (* keep *) sky130_fd_sc_hd__buf_4 sram_pin_buf_wwm (.A(wram_wmask0[gp]), .X(sram_pin_wwm[gp]));
+    (* keep *) sky130_fd_sc_hd__buf_4 sram_pin_buf_dwm (.A(dram_wmask[gp]), .X(sram_pin_dwm[gp]));
+  end
+`else
+  assign sram_pin_wa0 = wram_addr0;
+  assign sram_pin_wa1 = wram_addr1;
+  assign sram_pin_da0 = dram_addr;
+  assign sram_pin_wwm = wram_wmask0;
+  assign sram_pin_dwm = dram_wmask;
+`endif
+
   sky130_sram_2kbyte_1rw1r_32x512_8 u_weight_sram (
       .clk0   (clk_i),
       .csb0   (wram_csb0),
       .web0   (wram_web0),
-      .wmask0 (wram_wmask0),
-      .addr0  (wram_addr0),
+      .wmask0 (sram_pin_wwm),
+      .addr0  (sram_pin_wa0),
       .din0   (wram_din0),
       .dout0  (wram_dout0),
       .clk1   (clk_i),
       .csb1   (wram_csb1),
-      .addr1  (wram_addr1),
+      .addr1  (sram_pin_wa1),
       .dout1  (wram_dout1)
   );
 
@@ -334,8 +367,8 @@ module navic_sips_top #(
       .clk0   (clk_i),
       .csb0   (dram_csb),
       .web0   (dram_web),
-      .wmask0 (dram_wmask),
-      .addr0  (dram_addr),
+      .wmask0 (sram_pin_dwm),
+      .addr0  (sram_pin_da0),
       .din0   (dram_din),
       .dout0  (dram_dout),
       .clk1   (clk_i),
