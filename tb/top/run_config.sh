@@ -19,7 +19,7 @@ SRC=("$HERE/tb_top.sv" "$HERE/sram_models.sv" "$R/navic_sips_top.sv" "$R/soc_bus
 
 run () {   # name, image dir, iverilog defines...
   local name=$1 img=$2; shift 2
-  ( cd "$W" && python3 "$ROOT/tb/system/make_flash.py" "$img/weights.hex" >/dev/null )
+  ( cd "$W" && python3 "$ROOT/tb/top/make_flash.py" "$img/weights.hex" >/dev/null )
   iverilog -g2012 "$@" -o "$W/t.vvp" "${SRC[@]}" 2>/dev/null
   echo "=== $name"
   ( cd "$W" && vvp -n t.vvp ) | grep -E "accelerator logits|STATUS: class|STATUS: conf|LOOPCFG|SEVERE latched|BIST|irq pin|interrupt for class|PASS|FAIL"

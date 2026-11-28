@@ -35,6 +35,8 @@ PicoRV32 from a boot ROM.
 | `tb_soc_bus` | 46 checks on the system bus and all eight targets |
 | System tests (6) | Firmware boots, loads weights, infers, publishes |
 | `tb_top` | The whole chip through its pins only, as the receiver sees it, including the self-test (passes on a good chip, fails on a corrupted gate table) and the debug UART lines |
+| `tb/top/check_inference.py` | The firmware's first inference, recorded at the CPU bus, recomputed independently: S4 history from the SICU reads, normalisation, order, and logits from the bit-exact Python model |
+| `tb_top -DBAD_FLASH` | A corrupted flash image: fault pin after exactly three framed 0x03 reads, never ready, safe loop settings, "SIPS1 flash fault" on the UART |
 | `tb_scrub` | A weight bit corrupted while running is detected and repaired |
 | `tb/top/run_config.sh` | The firmware takes its margin, confidence scale and loop codes from the flash image; an image without the self-test reference fails the self-test |
 | `python/ml/fixed_lstm.py` | Bit-exact Python model of the accelerator (64/64 golden vectors), used to compute the self-test reference |
@@ -42,8 +44,10 @@ PicoRV32 from a boot ROM.
 | Gate-level, accelerator (`tb/gls/acc`) | The hardened accelerator netlist, clock tree and gate cell included |
 | Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists (RUN_hier8): same logits, class, confidence and S4 as RTL; boot message, self-test and both fail-safes pass (42 min) |
 
-The older `tb/system` suite predates the hierarchical build and currently
-fails (tests 1, 3, 4, 5); `tb/top` is the maintained chip-level suite.
+`tb/system`, an older suite of hand-assembled partial SoCs, was retired on
+28 Nov 2026: it predated the real top level and had drifted from it. Its two
+checks not covered elsewhere (an independent check of the inference, and a
+corrupted flash image) now run against the real chip in `tb/top`.
 
 **Every test was shown to fail when the design is broken**, not merely to
 pass. Deliberate faults — a wrong weight bit, a swapped lookup table, a

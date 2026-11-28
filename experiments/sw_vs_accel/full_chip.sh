@@ -28,7 +28,7 @@ for v in "hw " "sw -DSW_LSTM -DLSTM_ACC32" "sw64 -DSW_LSTM"; do
 open('$n.hex','w').write(''.join('%08x\n'%int.from_bytes(d[i:i+4],'little') for i in range(0,4096,4)))"
 done
 cp "$R/weights/lut_sigmoid.hex" "$R/weights/lut_tanh.hex" .
-python3 "$ROOT/tb/system/make_flash.py" "$R/weights/weights.hex" >/dev/null
+python3 "$ROOT/tb/top/make_flash.py" "$R/weights/weights.hex" >/dev/null
 sed 's/#60_000_000;/#200_000_000;/' "$ROOT/tb/top/tb_top.sv" > tb_top_long.sv
 iverilog -g2012 -s tb_top -s measure -o full.vvp tb_top_long.sv "$HERE/measure.sv" \
   "$ROOT/tb/top/sram_models.sv" "$R/navic_sips_top.sv" "$R/soc_bus.sv" \

@@ -8,6 +8,16 @@
 //
 // This is the test that would have caught the missing pred_valid strobe:
 // without it, the host reads class 0 and never sees an interrupt.
+//
+// RTL runs also record the firmware's first inference at the CPU bus
+// (infer_trace.txt): every S4 it reads from the SICU, the 32 features it
+// writes to the accelerator, and the logits. tb/top/check_inference.py
+// rebuilds the features from those reads with the firmware's rules and
+// recomputes the logits with the bit-exact Python model.
+//
+// -DBAD_FLASH corrupts one byte of the flash image: the chip must raise the
+// fault pin after exactly three separately framed reads, never become ready,
+// keep safe loop settings, and say so on the UART.
 `timescale 1ns/1ps
 `default_nettype none
 // Firmware tunables the flash image's config block sets (python/ml/
@@ -81,7 +91,16 @@ module tb_top;
   initial begin
     for (k = 0; k < 4096; k = k + 1) flash[k] = 8'hFF;
     $readmemh("flash.hex", flash);
+`ifdef BAD_FLASH
+    flash[1000] = flash[1000] ^ 8'h01;          // one bit, inside the weights
+`endif
   end
+  // What the flash chip saw: chip-select falls and each command byte.
+  integer    f_cs_falls = 0, f_bad_cmds = 0;
+  always @(negedge spi_cs_n) if (rst_n === 1'b1) f_cs_falls = f_cs_falls + 1;
+  always @(posedge spi_sclk)
+    if (!spi_cs_n && f_state == 3'd0 && f_bitcnt == 3'd7
+        && {f_shift_in[6:0], spi_mosi} != 8'h03) f_bad_cmds = f_bad_cmds + 1;
   always @(negedge spi_cs_n) begin f_bitcnt <= 0; f_state <= 0; f_miso <= 0; end
   always @(posedge spi_sclk) if (!spi_cs_n) begin
     f_shift_in <= {f_shift_in[6:0], spi_mosi};
@@ -155,6 +174,7 @@ module tb_top;
   reg [7:0]      u_byte;
   integer        u_i, u_lines = 0;
   reg            u_up = 0, u_bist_pass = 0, u_bist_fail = 0, u_reloaded = 0;
+  reg            u_fault = 0;
   always begin
     @(negedge uart_tx);
     if (rst_n === 1'b1) begin
@@ -169,6 +189,7 @@ module tb_top;
         if (u_line == "BIST pass")      u_bist_pass = 1;
         if (u_line == "BIST FAIL")      u_bist_fail = 1;
         if (u_line == "SIPS1 reloaded") u_reloaded = 1;
+        if (u_line == "SIPS1 flash fault") u_fault = 1;
         u_line = 0; u_lines = u_lines + 1;
       end else u_line = {u_line[8*39-1:0], u_byte};
     end
@@ -179,6 +200,33 @@ module tb_top;
       $display("FAIL  %0s: got %h expected %h", what, got, exp); errors = errors + 1;
     end else $display("pass  %0s", what);
   endtask
+
+`ifndef GLS
+`ifndef BAD_FLASH
+ `define TRACE
+`endif
+`endif
+`ifdef TRACE
+  // ---- the firmware's first inference, recorded at the CPU bus -----------
+  // R <s4> <saturated>: an S4 read from the SICU, with the saturation flag
+  //                     of the status read just before it
+  // F <feat0> <feat1>:  a feature pair written to the accelerator
+  // L <l0> <l1> <l2>:   the logits the host result is based on
+  integer    tr_fd;
+  reg [31:0] tr_st = 0;
+  reg        tr_done = 0;
+  initial tr_fd = $fopen("infer_trace.txt", "w");
+  always @(posedge clk)
+    if (!tr_done && dut.mem_valid && dut.mem_ready) begin
+      if (dut.mem_wstrb == 4'b0000) begin
+        if (dut.mem_addr == 32'h6000_0004) tr_st = dut.mem_rdata;
+        if (dut.mem_addr == 32'h6000_0008)
+          $fdisplay(tr_fd, "R %0d %0d", dut.mem_rdata[15:0], tr_st[1]);
+      end else if (dut.mem_addr == 32'h7000_0008)
+        $fdisplay(tr_fd, "F %0d %0d", $signed(dut.mem_wdata[15:0]),
+                  $signed(dut.mem_wdata[31:16]));
+    end
+`endif
 
   // What the firmware's margin rule should publish, from the real logits.
   integer e_cls, e_conf;
@@ -191,6 +239,12 @@ module tb_top;
       l0 = $signed(dut.accel_logit0); l1 = $signed(dut.accel_logit1);
       l2 = $signed(dut.accel_logit2);
       $display("       REF logits %0d %0d %0d s4 %0d", l0, l1, l2, dut.s4_report);
+`ifdef TRACE
+      if (!tr_done) begin
+        $fdisplay(tr_fd, "L %0d %0d %0d", l0, l1, l2);
+        $fclose(tr_fd); tr_done = 1;
+      end
+`endif
 `endif
       ru = (l0 > l1) ? l0 : l1;
       if (l2 - ru >= `CFG_MARGIN) begin e_cls = 2; m = l2 - ru; end
@@ -236,6 +290,33 @@ module tb_top;
     hrd(A_LOOPCFG, v);  chk("loop settings safe while booting", v, LOOP_SAFE);
     hwr(A_IRQEN, 32'h1);                        // enable the SEVERE interrupt
     hrd(A_IRQEN, v);    chk("SEVERE interrupt enabled", v, 1);
+
+`ifdef BAD_FLASH
+    $display("\n=== corrupted flash image ===");
+    wait (fault_pin === 1'b1 || ready_pin === 1'b1 || cyc > 4_000_000);
+    $display("       fault pin rose at cycle %0d; the flash saw %0d chip-select falls",
+             cyc, f_cs_falls);
+    chk("fault pin raised", fault_pin, 1);
+    chk("three separately framed reads (chip select rises between)", f_cs_falls, 3);
+    chk("every command was a 0x03 READ", f_bad_cmds, 0);
+    chk("chip select released after giving up", spi_cs_n, 1);
+    hrd(A_STATUS, v);
+    chk("STATUS: fault flagged", v[9], 1);
+    chk("STATUS: weights not ready", v[8], 0);
+    chk("STATUS: no prediction", v[2], 0);
+    hrd(A_IRQST, v);    chk("IRQST: fault latched", v[1], 1);
+    hrd(A_LOOPCFG, v);  chk("loop settings safe", v, LOOP_SAFE);
+    wait (u_fault === 1'b1 || cyc > 4_500_000);
+    chk("UART: \"SIPS1 flash fault\"", u_fault, 1);
+    repeat (100_000) @(posedge clk);            // ~25 more I/Q windows
+    chk("ready pin never rises", ready_pin, 0);
+    hrd(A_INDEX, v);    chk("no S4 published: the chip never starts measuring", v[15:0], 0);
+    chk("no further flash reads", f_cs_falls, 3);
+    $display("");
+    if (errors == 0) $display("PASS: corrupted flash image, tested at the pins");
+    else             $display("FAIL: corrupted flash image, %0d errors", errors);
+    $finish;
+`endif
 
     $display("\n=== boot, weight load, 330 s cold start ===");
     wait (ready_pin === 1'b1 || fault_pin === 1'b1);

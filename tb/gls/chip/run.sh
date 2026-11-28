@@ -32,7 +32,7 @@ cd "$HERE"
 R="$ROOT/rtl"
 make -C "$ROOT/fw" >/dev/null
 cp "$ROOT/fw/firmware.hex" "$R/weights/lut_sigmoid.hex" "$R/weights/lut_tanh.hex" .
-python3 "$ROOT/tb/system/make_flash.py" "$R/weights/weights.hex" >/dev/null
+python3 "$ROOT/tb/top/make_flash.py" "$R/weights/weights.hex" >/dev/null
 echo "netlists: ${NL[*]}" | tr ' ' '\n'
 
 echo "=== 1. RTL reference run"

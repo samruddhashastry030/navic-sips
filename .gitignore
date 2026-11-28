@@ -23,8 +23,7 @@ fw/firmware.elf
 fw/firmware.bin
 fw/firmware.hex
 fw/firmware.map
-tb/system/*.hex
-tb/system/*.vvp
 tb/*.hex
 tb/top/*.hex
 tb/top/*.vvp
+tb/top/infer_trace.txt
