@@ -438,5 +438,19 @@ module tb_top;
   end
 
   initial begin wait (cyc == 6_000_000); $display("FAIL: timeout, %0d windows", n_win); $finish; end
+
+`ifdef VCD_CPU
+  // Switching activity of the CPU over a window of the run, for
+  // tb/gls/chip/run.sh power: the CPU's power from recorded activity.
+  initial begin
+    wait (cyc == `VCD_FROM);
+    $dumpfile("cpu.vcd"); $dumpvars(0, dut.u_cpu);
+    wait (cyc == `VCD_TO);
+    $dumpflush;
+    $display("       recorded CPU activity, cycles %0d-%0d (%0d windows sent so far)",
+             `VCD_FROM, `VCD_TO, n_win);
+    $finish;
+  end
+`endif
 endmodule
 `default_nettype wire
