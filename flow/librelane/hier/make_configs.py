@@ -306,10 +306,15 @@ top.update({
         "u_sicu VPWR VGND VPWR VGND",
     ],
     "MAGIC_GDS_FLATGLOB": ["sky130_sram_*"],
-    # The buffers and nets in front of the SRAM address / write-mask pins
+    # The short nets from the buffers to the SRAM address / write-mask pins
     # (rtl/navic_sips_top.sv, sram_pin_*): the resizer must not touch them,
     # or post-routing repair aborts on the pins' 0.04 ns slew limit (RSZ-0090).
-    "RSZ_DONT_TOUCH_RX": "sram_pin_",
+    # Anchored so it matches only those nets, never the buffer instances
+    # (g_sram_pin_*...): a don't-touch buffer stops the resizer inserting a
+    # buffer on the bus in front of it, and post-placement repair then aborts
+    # (RSZ-3006). The buffers still stay: OpenROAD will not remove a buffer
+    # whose output net is don't-touch.
+    "RSZ_DONT_TOUCH_RX": "^sram_pin_",
     # 2000 x 1200 rather than the flat build's 1800 x 1100: rectangular
     # blocks cannot be squeezed the way loose cells can, and the routing
     # channels between them need room.

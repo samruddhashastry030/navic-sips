@@ -321,8 +321,8 @@ module navic_sips_top #(
   // routed wire (best ~0.043 ns at 10 fF). OpenROAD's post-routing repair
   // stops the whole run (RSZ-0090) when it meets such a pin on a net it is
   // repairing, and these pins share nets with the CPU address bus. In the
-  // layout build each pin therefore gets its own buffer and its own short net,
-  // both named sram_pin_*, which the flow leaves alone (RSZ_DONT_TOUCH_RX in
+  // layout build each pin therefore gets its own buffer and its own short net
+  // (sram_pin_*), and the flow leaves those nets alone (RSZ_DONT_TOUCH_RX in
   // flow/librelane/hier/make_configs.py); the bus behind the buffers is
   // repaired as normal. Simulation connects the pins directly.
   wire [8:0] sram_pin_wa0, sram_pin_wa1;
