@@ -13,7 +13,7 @@ nothing in rev 1, section 9 says so.
 | | |
 |---|---|
 | Process | SKY130 (open PDK), standard cells sky130_fd_sc_hd, 1.8 V |
-| Die | 2.0 x 1.2 mm (hierarchical layout, RUN_hier4) |
+| Die | 2.0 x 1.2 mm (hierarchical layout, RUN_hier8) |
 | Clock | 33 ns (30.3 MHz), single clock domain |
 | CPU | PicoRV32, RV32IMC, firmware in a 2 KB on-chip ROM |
 | Memories | 2 KB weight SRAM (dual-port), 1 KB data SRAM |

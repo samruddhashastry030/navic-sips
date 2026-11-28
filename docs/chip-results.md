@@ -12,13 +12,15 @@ happened since — the model now runs inside a verified, signed-off SoC.
 Driven only through its pins, with sustained S4 around 0.87 from prompt I/Q,
 the chip boots, loads its weights from external flash over SPI, verifies
 them, measures scintillation, runs the trained model, and publishes **SEVERE
-with confidence 9** to the host — raising the interrupt line, which the host
-clears with a register write. Both fail-safes force safe outputs.
+with confidence 10** to the host — raising the interrupt line, which the host
+clears with a register write. On request it runs its self-test and reports
+pass, and it reports FAIL when the accelerator is deliberately damaged.
+Both fail-safes force safe outputs.
 
 The same design passes SKY130 signoff with timing closed at every corner,
 and the laid-out netlist behaves exactly like the RTL: the same pin-level
-test, run at gate level on the final layout (RUN_hier4), publishes the same
-logits, class and confidence.
+test, run at gate level on the final layout (RUN_hier8), publishes the same
+logits, class and confidence, and passes the self-test.
 
 ---
 
@@ -38,7 +40,7 @@ PicoRV32 from a boot ROM.
 | `python/ml/fixed_lstm.py` | Bit-exact Python model of the accelerator (64/64 golden vectors), used to compute the self-test reference |
 | `tb/accel` | The accelerator's clock gate: golden results, clock stops when idle, no glitches |
 | Gate-level, accelerator (`tb/gls/acc`) | The hardened accelerator netlist, clock tree and gate cell included |
-| Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists: same results as RTL (78 min) |
+| Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists (RUN_hier8): same logits, class, confidence and S4 as RTL; boot message, self-test and both fail-safes pass (42 min) |
 
 The older `tb/system` suite predates the hierarchical build and currently
 fails (tests 1, 3, 4, 5); `tb/top` is the maintained chip-level suite.
@@ -63,18 +65,19 @@ Four bugs were found this way that no block-level test could have:
 ## 3. Physical signoff (SKY130, LibreLane)
 
 Hierarchical build: CPU, LSTM accelerator and SICU hardened as macros,
-placed with the two SRAMs on the chip top. Current run: RUN_hier4.
+placed with the two SRAMs on the chip top. Current run: RUN_hier8 (28 Nov
+2026; replaces RUN_hier4 after the self-test and UART changes).
 
 | | |
 |---|---|
 | Die | 2000 x 1200 um (2.4 mm2) |
 | Macros | cpu_core 640x560, acc_core 520x420, sicu 460x400 um; SRAMs 2 KB weights, 1 KB data |
 | Clock | 33 ns (~30 MHz) |
-| Setup, worst corner | **+3.32 ns** |
+| Setup, worst corner | **+2.89 ns** |
 | Hold, worst corner | **+0.096 ns** |
 | Power | **~36 mW** (tt, default activity; see note) |
 | KLayout DRC / LVS / antenna | **0 / 0 / 0** |
-| Max-slew / max-cap warnings | 98 / 21 (not signoff errors) |
+| Max-slew / max-cap warnings | 57 / 9 (not signoff errors; RUN_hier4 had 98 / 21) |
 
 **Accelerator power, measured.** From switching activity recorded in a
 gate-level simulation of the hardened accelerator (tb/gls/acc, OpenSTA,
@@ -94,9 +97,29 @@ is the same with stub logic as with the full chip, KLayout reports zero on
 the same layout, and LVS is clean. **If the shuttle's precheck requires
 Magic DRC, this needs a waiver** — worth asking about early.
 
-Remaining: 98 max-slew and 21 max-cap warnings on the chip top (the flat
-build had 1,128 and 149). Not signoff errors, but they mean the timing
-numbers carry more uncertainty than the slack figures suggest.
+Remaining: 57 max-slew and 9 max-cap warnings on the chip top (RUN_hier4
+had 98 and 21, the flat build 1,128 and 149). Not signoff errors, but they
+mean the timing numbers carry more uncertainty than the slack figures
+suggest. The worst is -0.32 ns of slew slack on one net inside the
+accelerator macro (unchanged since RUN_hier4).
+
+**SRAM address pins.** The SRAM timing models limit the address and
+write-mask pins to a 0.04 ns input transition, below what any SKY130 buffer
+reaches through a routed wire (best ~0.043 ns). These pins account for 34
+of the slew warnings and cannot be fixed by the flow. They also made
+OpenROAD's post-routing repair stop (RSZ-0090) once the self-test change
+moved the glue logic, because the pins shared nets with the CPU address
+bus. In the layout build each of the 34 pins now has its own buffer and a
+short net (`sram_pin_*` in `rtl/navic_sips_top.sv`) that the resizer leaves
+alone, so the bus behind them is repaired normally. Turning post-routing
+repair off instead (RUN_hier5b) also signed off, but tripled the glue-logic
+slew warnings.
+
+**Transition headroom.** As with the clock (layout at 27 ns, signoff at
+33 ns), the chip top is laid out to a 1.0 ns transition target and signed
+off against the cells' 1.5 ns limit (`pnr.sdc` vs `base.sdc`). Without it
+(RUN_hier7), antenna diodes and wire added after the last repair pushed one
+glue net to ~2.0 ns at the slow corner.
 
 ---
 
