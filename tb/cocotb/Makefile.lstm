@@ -10,6 +10,10 @@
 # hex files are copied in here and the module's path parameters overridden
 # to bare filenames.
 
+# The LUT-copy rules below come first in the file; without this, plain
+# `make -f Makefile.lstm` copies the LUTs and stops without simulating.
+.DEFAULT_GOAL := sim
+
 SIM           ?= icarus
 TOPLEVEL_LANG ?= verilog
 

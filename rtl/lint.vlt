@@ -1,0 +1,18 @@
+`verilator_config
+// Lint waivers for the whole-chip lint in tb/ci.sh
+// (verilator --lint-only, default warnings, warnings are errors).
+//
+// lstm_accel: array indices are 5-6 bit loop counters whose values are
+// bounded by construction (unit < 8, layer < 2, k < in_w + 8), and slot
+// arithmetic widens 6-bit counters into 10-bit addresses. sicu: one
+// saturating subtract of two 6-bit values compared in 32 bits. All of it
+// is checked bit-exact against the Python model (cocotb, 64/64 golden
+// vectors) and at gate level; changing it would mean re-hardening the
+// macros for no functional gain. Only these two files' width notes are
+// waived; every other file is checked in full.
+lint_off -rule WIDTHTRUNC  -file "*rtl/lstm_accel.sv"
+lint_off -rule WIDTHEXPAND -file "*rtl/lstm_accel.sv"
+lint_off -rule WIDTHEXPAND -file "*rtl/sicu.sv"
+
+// Third-party CPU core: not ours to restyle.
+lint_off -file "*rtl/third_party/*"
