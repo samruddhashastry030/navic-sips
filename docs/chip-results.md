@@ -32,7 +32,7 @@ PicoRV32 from a boot ROM.
 | Test | What it proves |
 |---|---|
 | Block testbenches | Each block against golden vectors from the Python model |
-| `tb_soc_bus` | 46 checks on the system bus and all eight targets |
+| `tb_soc_bus` | 65 checks on the system bus and all eight targets, including CPU sleep: the clock stops only after the CPU has seen its last ready, no request is served while it sleeps, and both wake-up sources work |
 | System tests (6) | Firmware boots, loads weights, infers, publishes |
 | `tb_top` | The whole chip through its pins only, as the receiver sees it, including the self-test (passes on a good chip, fails on a corrupted gate table) and the debug UART lines |
 | `tb/top/check_inference.py` | The firmware's first inference, recorded at the CPU bus, recomputed independently: S4 history from the SICU reads, normalisation, order, and logits from the bit-exact Python model |
@@ -94,8 +94,20 @@ whole-chip gate-level run (`tb/gls/chip/run.sh power`, cycles
 400,000-420,000, firmware in its main loop, tt): **7.07 mW** -- flip-flops
 3.46 mW, clock tree 2.89 mW, logic 0.72 mW, leakage 0.2 uW. About 90% is
 the clock itself, so it is nearly the same whether the code computes or
-polls. The CPU never sleeps today; on the real chip it waits for over
-99.9% of each 10 s window, so a CPU clock gate would save roughly 6-7 mW.
+polls. That measurement is from before CPU sleep (next paragraph).
+
+**CPU sleep.** The firmware now stops the CPU's clock while it waits
+(SYS+0x14; a SKY130 clock-gate cell in the chip top, `rtl/soc_bus.sv`).
+A new S4 window or a host self-test request restarts it; both are the
+latched flags the firmware already used, so none is missed. Per 10 s window
+the CPU is awake about 24,400 cycles for bookkeeping (mostly the weight
+scrub, measured in `tb_top`) plus ~101,000 for the forecast: about 4 ms,
+so it sleeps ~99.96% of the time and its average power should fall from
+~7 mW to a few uW. To confirm on the layout: `tb/gls/chip/run.sh power`
+with a recording window inside a sleep. The bus tests check the two rules
+that keep the CPU from losing a bus handshake while its clock is stopped
+(each shown to fail when removed: without them one UART byte was sent 11
+times).
 
 Power note: the 39.5 uW previously listed here was wrong. The post-route
 report of the earlier hierarchical run (RUN_hier2, 57-openroad-stapostpnr,

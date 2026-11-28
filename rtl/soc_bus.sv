@@ -42,8 +42,22 @@
 // must write SYS_LOOP before SYS_RESULT, or the host would see stale settings
 // in the cycles after the interrupt.
 //
+// CPU sleep. The CPU spends almost all of each 10 s window waiting, and ~90%
+// of its power is clocking (measured, docs/chip-results.md). Writing 1 to
+// SYS+0x14 stops its clock (cpu_clk_en_o, a clock gate in the top level)
+// until a new S4 window or a host self-test request is waiting -- the same
+// sticky flags the firmware polls, so a wake-up cannot be missed, even one
+// that arrives with the sleep write (then the CPU does not sleep at all).
+// Two rules keep the handshake intact with the CPU's clock stopped:
+//   - the clock stops one cycle AFTER the sleep write's mem_ready, so the CPU
+//     has clocked in that ready before it freezes;
+//   - no CPU request is taken while it sleeps. The CPU freezes with its next
+//     request held on mem_valid; a ready pulse it could not clock in would be
+//     lost and hang it, so the request waits until the clock runs again.
+//
 // Repo conventions: _i inputs, _o outputs, _q registered, rst_ni synchronous
-// active-low reset, single clock domain.
+// active-low reset, single clock domain (the CPU's gated clock is that clock,
+// stopped).
 // ---------------------------------------------------------------------------
 
 `default_nettype none
@@ -95,6 +109,7 @@ module soc_bus #(
     output reg          pred_valid_o,    // pulse on SYS_RESULT write -> latches
                                          //   class/conf, fires the SEVERE irq
     input  wire [ 3:0]  host_ctrl_i,     // {soft_reset, bist_start, bypass, enable}
+    output wire         cpu_clk_en_o,    // 0 while the CPU sleeps (SYS+0x14)
 
     // ---- SPI master ------------------------------------------------------
     output reg          spi_start_o,     // one-cycle pulse per byte
@@ -152,7 +167,7 @@ module soc_bus #(
   // A new request is taken only in S_IDLE, and never in the cycle mem_ready
   // is high: PicoRV32 is still holding mem_valid for the request being
   // completed, and taking it again would repeat every side effect.
-  wire take = (state_q == S_IDLE) && mem_valid_i && !mem_ready_o;
+  wire take = (state_q == S_IDLE) && mem_valid_i && !mem_ready_o && !cpu_sleep_q;
 
   // -------------------------------------------------------------------------
   // Boot ROM
@@ -203,6 +218,12 @@ module soc_bus #(
   // firmware reads SYS+0x10, which returns it in bit 2 and clears it. A new
   // request in the same cycle as that read is kept.
   reg bist_req_q;
+
+  // CPU sleep (see header): requested by a SYS+0x14 write, effective one
+  // cycle after its mem_ready, ended by any wake-up flag.
+  reg  sleep_req_q, cpu_sleep_q;
+  wire wake = s4_valid_q | bist_req_q;
+  assign cpu_clk_en_o = !cpu_sleep_q;
   wire rd_accel_l2  = take && !is_wr && (region == R_ACCL) && (off == 8'h10);
 
   // -------------------------------------------------------------------------
@@ -221,6 +242,7 @@ module soc_bus #(
                             loop_fll_en_o, loop_pll_bw_o};
         8'h0C: reg_rdata = {16'd0, s4_report_o};
         8'h10: reg_rdata = {28'd0, host_ctrl_i[3], bist_req_q, host_ctrl_i[1:0]};
+        8'h14: reg_rdata = 32'd0;          // SLEEP: a running CPU reads 0
         default: ;
       endcase
       R_SPI: case (off)
@@ -255,6 +277,8 @@ module soc_bus #(
     if (!rst_ni) begin
       state_q          <= S_IDLE;
       bist_req_q       <= 1'b0;
+      sleep_req_q      <= 1'b0;
+      cpu_sleep_q      <= 1'b0;
       mem_ready_o      <= 1'b0;
       mem_rdata_o      <= 32'd0;
       pend_region_q    <= 4'd0;
@@ -302,6 +326,12 @@ module soc_bus #(
       spi_start_o   <= 1'b0;
       uart_valid_o  <= 1'b0;
       accel_start_o <= 1'b0;
+      sleep_req_q   <= 1'b0;
+
+      // ---- CPU sleep: start one cycle after the write's ready; end on any
+      // wake-up flag, or never start if one is already set.
+      if (sleep_req_q && !wake) cpu_sleep_q <= 1'b1;
+      if (cpu_sleep_q && wake)  cpu_sleep_q <= 1'b0;
 
       // ---- events from the blocks, independent of the bus ---------------
       if (spi_done_i) begin
@@ -354,6 +384,7 @@ module soc_bus #(
                   s4_report_o <= mem_wdata_i[15:0];
                   idx_valid_o <= 1'b1;
                 end
+                8'h14: sleep_req_q <= mem_wdata_i[0];
                 default: ;
               endcase
               R_SPI: case (off)

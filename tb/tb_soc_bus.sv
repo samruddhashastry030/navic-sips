@@ -33,6 +33,7 @@ module tb_soc_bus;
   wire sicu_enable; reg sicu_s4_valid = 0; reg [15:0] sicu_s4 = 0;
   reg sicu_sat = 0; reg [4:0] sicu_shift = 0; reg sicu_busy = 0;
 
+  wire cpu_clk_en;
   wire accel_start, accel_in_valid; reg accel_busy = 0, accel_in_ready = 0;
   wire [15:0] feat0, feat1; reg accel_out_valid = 0;
   reg [15:0] l0 = 16'h1111, l1 = 16'h2222, l2 = 16'h3333; reg [1:0] acls = 2'd2;
@@ -51,7 +52,7 @@ module tb_soc_bus;
     .loop_pll_bw_o(loop_pll_bw), .loop_fll_en_o(loop_fll_en),
     .loop_t_coh_o(loop_t_coh), .loop_band_pref_o(loop_band_pref),
     .s4_report_o(s4_report), .idx_valid_o(idx_valid), .pred_valid_o(pred_valid),
-    .host_ctrl_i(host_ctrl),
+    .host_ctrl_i(host_ctrl), .cpu_clk_en_o(cpu_clk_en),
     .spi_start_o(spi_start), .spi_hold_cs_o(spi_hold_cs), .spi_tx_o(spi_tx),
     .spi_rx_i(spi_rx), .spi_done_i(spi_done),
     .uart_valid_o(uart_valid), .uart_data_o(uart_data), .uart_busy_i(uart_busy),
@@ -236,6 +237,53 @@ module tb_soc_bus;
     wr32(32'h4000_0000, 32'h22);
     wr32(32'h4000_0000, 32'h33);
     check("3 back-to-back TX -> 3 pulses", n_spi_start - b0, 3);
+
+    // CPU sleep, SYS+0x14. No wake-up flag may be pending: drop the host's
+    // self-test bit and clear the request it latched.
+    host_ctrl = 4'b0001;
+    rd32(32'h3000_0010, v);
+    check("clock running before sleep", cpu_clk_en, 1);
+    // 1. The clock must still run at the edge where the CPU clocks in the
+    //    sleep write's ready, and stop only after it.
+    @(negedge clk);
+    mem_addr = 32'h3000_0014; mem_wdata = 32'h1; mem_wstrb = 4'hF; mem_valid = 1;
+    cycles = 0;
+    while (!mem_ready && cycles < 20) begin @(negedge clk); cycles = cycles + 1; end
+    check("sleep write completes", mem_ready, 1);
+    check("clock on at sleep write's ready", cpu_clk_en, 1);
+    @(posedge clk); #1; mem_valid = 0; mem_wstrb = 0;
+    @(negedge clk);
+    check("clock stopped one cycle later", cpu_clk_en, 0);
+    // 2. While asleep, the CPU's next request (held on mem_valid by a CPU
+    //    that cannot see a ready) must not be served: a write with a side
+    //    effect, here a UART byte, stays pending with no ready and no pulse.
+    b0 = n_uart;
+    mem_addr = 32'h5000_0000; mem_wdata = 32'h5A; mem_wstrb = 4'hF; mem_valid = 1;
+    got = 0;
+    repeat (20) begin @(negedge clk); if (mem_ready) got = got + 1; end
+    check("asleep: no ready for pending req", got, 0);
+    check("asleep: side effect not done", n_uart - b0, 0);
+    check("asleep: clock still stopped", cpu_clk_en, 0);
+    // 3. A new S4 window wakes it; the pending request then completes once.
+    sicu_s4_valid = 1; @(negedge clk); sicu_s4_valid = 0;
+    cycles = 0;
+    while (!mem_ready && cycles < 20) begin @(negedge clk); cycles = cycles + 1; end
+    check("woken by a new S4 window", cpu_clk_en, 1);
+    check("pending req served after wake", mem_ready, 1);
+    @(posedge clk); #1; mem_valid = 0; mem_wstrb = 0;
+    check("side effect done exactly once", n_uart - b0, 1);
+    rd32(32'h6000_0008, v);               // clear the S4 flag again
+    // 4. A host self-test request also wakes it.
+    wr32(32'h3000_0014, 32'h1);
+    @(negedge clk); check("asleep again", cpu_clk_en, 0);
+    host_ctrl = 4'b0101; @(negedge clk); host_ctrl = 4'b0001;
+    @(negedge clk); @(negedge clk);
+    check("woken by host self-test request", cpu_clk_en, 1);
+    // 5. With a wake-up already waiting, a sleep write does not stop it.
+    wr32(32'h3000_0014, 32'h1);
+    repeat (3) @(negedge clk);
+    check("no sleep while request waiting", cpu_clk_en, 1);
+    rd32(32'h3000_0010, v);               check("request still there to serve", (v >> 2) & 1, 1);
 
     $display("");
     if (errors == 0) $display("PASS: soc_bus, all checks");

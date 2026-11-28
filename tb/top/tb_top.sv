@@ -228,6 +228,32 @@ module tb_top;
     end
 `endif
 
+`ifndef GLS
+  // ---- CPU sleep: how much of the time its clock is stopped ---------------
+  integer cpu_sleep_cyc = 0, cpu_sleeps = 0, cpu_awake_cyc = 0;
+  reg     cpu_en_d = 1'b1;
+  always @(posedge clk) if (rst_n) begin
+    if (!dut.cpu_clk_en) cpu_sleep_cyc = cpu_sleep_cyc + 1;
+    else                 cpu_awake_cyc = cpu_awake_cyc + 1;
+    if (cpu_en_d && !dut.cpu_clk_en) cpu_sleeps = cpu_sleeps + 1;
+    cpu_en_d <= dut.cpu_clk_en;
+  end
+  // Awake time per window: from the CPU waking to its next sleep.
+  // Measurable only in the cold start: in this time-compressed test a
+  // forecast (~0.1 M cycles) outlasts ~25 windows, so after it the next
+  // window is always waiting and the CPU does not sleep. On silicon a window
+  // is 10 s (~330 M cycles) and a forecast 3.3 ms.
+  integer w_rd = -1, w_n = 0, w_sum = 0, w_max = 0;
+  always @(posedge clk) if (rst_n) begin
+    if (!cpu_en_d && dut.cpu_clk_en) w_rd = cyc;   // woke
+    if (cpu_en_d && !dut.cpu_clk_en && w_rd >= 0) begin
+      w_n = w_n + 1; w_sum = w_sum + (cyc - w_rd);
+      if (cyc - w_rd > w_max) w_max = cyc - w_rd;
+      w_rd = -1;
+    end
+  end
+`endif
+
   // What the firmware's margin rule should publish, from the real logits.
   integer e_cls, e_conf;
   task automatic expected_result;
@@ -431,6 +457,16 @@ module tb_top;
     repeat (4) @(posedge clk);
     chk("pin released: ready pin back", ready_pin, 1);
 
+`ifndef GLS
+    $display("\n=== CPU sleep ===");
+    $display("       CPU clock stopped %0d of %0d cycles (%0d%%), %0d sleeps",
+             cpu_sleep_cyc, cpu_sleep_cyc + cpu_awake_cyc,
+             100 * cpu_sleep_cyc / (cpu_sleep_cyc + cpu_awake_cyc), cpu_sleeps);
+    if (w_n > 0)
+      $display("       CPU awake per window without a forecast: avg %0d, max %0d cycles over %0d windows (max %0.2f ms at 33 ns)",
+               w_sum / w_n, w_max, w_n, w_max * 33.0e-6);
+    chk("CPU sleeps while it waits", cpu_sleeps > 0, 1);
+`endif
     $display("");
     if (errors == 0) $display("PASS: chip top level, tested at its pins");
     else             $display("FAIL: chip top level, %0d errors", errors);

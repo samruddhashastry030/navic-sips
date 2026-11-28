@@ -320,14 +320,19 @@ int main(void)
     uint16_t last = 0;
 
     for (;;) {
-        /* Serve a self-test request, then wait for the next S4 window,
+        /* Serve a self-test request, then sleep until the next S4 window,
          * still serving requests. Checked at least once per window even if
          * one is already waiting. Reading SYS_HOSTCTRL clears the latched
-         * request (soc_bus). */
-        do {
+         * request (soc_bus). Sleeping stops the CPU clock; either event
+         * restarts it, and one that arrives between the checks and the
+         * sleep write stops the sleep from starting, so none is missed. */
+        for (;;) {
             if (SYS_HOSTCTRL & HC_BIST)
                 bist();
-        } while (!(SICU_STATUS & SICU_ST_VALID));
+            if (SICU_STATUS & SICU_ST_VALID)
+                break;
+            SYS_SLEEP = 1u;
+        }
 
         /* A corrupted SRAM: stop vouching for results at once -- the host
          * sees not-ready and safe loop settings -- then reload from flash.

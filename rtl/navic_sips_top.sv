@@ -100,8 +100,29 @@ module navic_sips_top #(
 
   // PicoRV32 RV32IMC, configured inside cpu_core (a hardenable block: see
   // cpu_core.sv for why the parameters live there).
+  // CPU clock gate: soc_bus stops the CPU's clock while it sleeps (SYS+0x14,
+  // see soc_bus.sv). Held running during reset so the CPU always sees it.
+  // Layout build: the PDK's glitch-free gating cell, recognised by CTS and
+  // STA. Simulation: the same latch-and-AND behaviour (as in acc_core).
+  wire cpu_clk_en_bus;
+  wire cpu_clk_en = cpu_clk_en_bus | !core_rst_n;
+  wire cpu_clk;
+`ifdef NAVIC_HIER
+  (* keep *)
+  sky130_fd_sc_hd__dlclkp_2 u_cpu_icg (
+      .CLK  (clk_i),
+      .GATE (cpu_clk_en),
+      .GCLK (cpu_clk)
+  );
+`else
+  reg cpu_en_latched;
+  always_latch
+    if (!clk_i) cpu_en_latched = cpu_clk_en;   // transparent while clock low
+  assign cpu_clk = clk_i & cpu_en_latched;
+`endif
+
   cpu_core u_cpu (
-      .clk_i       (clk_i),
+      .clk_i       (cpu_clk),
       .rst_ni      (core_rst_n),
       .mem_valid_o (mem_valid),
       .mem_ready_i (mem_ready),
@@ -149,6 +170,7 @@ module navic_sips_top #(
 
   soc_bus #(.FW_HEX(FW_HEX)) u_bus (
       .clk_i             (clk_i),
+      .cpu_clk_en_o      (cpu_clk_en_bus),
       .rst_ni            (core_rst_n),
       .mem_valid_i       (mem_valid),
       .mem_ready_o       (mem_ready),

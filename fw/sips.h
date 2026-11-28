@@ -59,6 +59,9 @@
 #define SYS_LOOP       REG32(SYS_BASE + 0x08)  /* W: loop settings, packed below */
 #define SYS_S4         REG32(SYS_BASE + 0x0C)  /* W: [15:0] S4 -> host INDEX */
 #define SYS_HOSTCTRL   REG32(SYS_BASE + 0x10)  /* R: host's CTRL outputs */
+#define SYS_SLEEP      REG32(SYS_BASE + 0x14)  /* W 1: stop the CPU clock until
+                                                   a new S4 window or a host
+                                                   self-test request (soc_bus) */
 #define HC_BIST              (1u << 2)  /* self-test requested; cleared by the read */
 
 #define SYS_ST_WEIGHTS_READY (1u << 0)  /* -> weights_ready_i; gates ready_pin */
