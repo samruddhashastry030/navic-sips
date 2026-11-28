@@ -324,8 +324,19 @@ top.update({
 td = os.path.join(HIER, "navic_sips_top")
 write(os.path.join(td, "config.json"), json.dumps(top, indent=4) + "\n")
 flat_dir = os.path.join(ROOT, "flow", "librelane", "navic_sips_top")
+# Layout-only transition target, the same idea as laying out at 27 ns and
+# signing off at 33 ns. Signoff keeps the cells' own 1.5 ns limit
+# (base.sdc). Without this headroom, wire and antenna diodes added after the
+# last repair pushed one glue net to ~2.0 ns at ss (RUN_hier7, a nand3b_1
+# driving five gates).
+PNR_MAX_TRANSITION_NS = 1.0
 for sdc in ("base.sdc", "pnr.sdc"):
-    write(os.path.join(td, sdc), open(os.path.join(flat_dir, sdc)).read())
+    text = open(os.path.join(flat_dir, sdc)).read()
+    if sdc == "pnr.sdc":
+        text += ("\n# Layout only: repair to a 1.0 ns transition target so late wire and\n"
+                 "# antenna diodes stay under the 1.5 ns signoff limit (make_configs.py).\n"
+                 "set_max_transition %.1f [current_design]\n" % PNR_MAX_TRANSITION_NS)
+    write(os.path.join(td, sdc), text)
 print()
 print("chip config  :", os.path.relpath(os.path.join(td, "config.json"), ROOT))
 for n, m in MACROS.items():
