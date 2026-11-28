@@ -164,9 +164,15 @@ module soc_bus #(
   typedef enum logic { S_IDLE, S_WAIT } state_e;
   state_e state_q;
 
+  // CPU sleep (see header): requested by a SYS+0x14 write, effective one
+  // cycle after its mem_ready, ended by any wake-up flag. Declared here,
+  // before `take` uses it.
+  reg  sleep_req_q, cpu_sleep_q;
+
   // A new request is taken only in S_IDLE, and never in the cycle mem_ready
   // is high: PicoRV32 is still holding mem_valid for the request being
-  // completed, and taking it again would repeat every side effect.
+  // completed, and taking it again would repeat every side effect. Nor while
+  // the CPU sleeps: it could not clock in the ready.
   wire take = (state_q == S_IDLE) && mem_valid_i && !mem_ready_o && !cpu_sleep_q;
 
   // -------------------------------------------------------------------------
@@ -219,9 +225,6 @@ module soc_bus #(
   // request in the same cycle as that read is kept.
   reg bist_req_q;
 
-  // CPU sleep (see header): requested by a SYS+0x14 write, effective one
-  // cycle after its mem_ready, ended by any wake-up flag.
-  reg  sleep_req_q, cpu_sleep_q;
   wire wake = s4_valid_q | bist_req_q;
   assign cpu_clk_en_o = !cpu_sleep_q;
   wire rd_accel_l2  = take && !is_wr && (region == R_ACCL) && (off == 8'h10);
