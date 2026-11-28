@@ -31,5 +31,8 @@
     "SYNTH_PARAMETERS": [
         "LUT_SIG=\"/home/samruddha730/navic-sips/rtl/weights/lut_sigmoid.hex\"",
         "LUT_TANH=\"/home/samruddha730/navic-sips/rtl/weights/lut_tanh.hex\""
+    ],
+    "VERILOG_DEFINES": [
+        "SKY130_ICG"
     ]
 }

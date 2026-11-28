@@ -19,3 +19,7 @@ set_load 0.02 [all_outputs]
 set_input_delay  -clock clk_i 2.0 $inputs_no_clk
 set_output_delay -clock clk_i 2.0 [all_outputs]
 
+
+# Layout only: repair to a 1.0 ns transition target so late wire and
+# antenna diodes stay under the 1.5 ns signoff limit (make_configs.py).
+set_max_transition 1.0 [current_design]

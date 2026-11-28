@@ -381,5 +381,6 @@
         "u_cpu VPWR VGND VPWR VGND",
         "u_acc VPWR VGND VPWR VGND",
         "u_sicu VPWR VGND VPWR VGND"
-    ]
+    ],
+    "RSZ_DONT_TOUCH_RX": "^sram_pin_"
 }
