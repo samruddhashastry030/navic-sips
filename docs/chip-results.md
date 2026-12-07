@@ -19,7 +19,7 @@ Both fail-safes force safe outputs.
 
 The same design passes SKY130 signoff with timing closed at every corner,
 and the laid-out netlist behaves exactly like the RTL: the same pin-level
-test, run at gate level on the final layout (RUN_hier8), publishes the same
+test, run at gate level on the final layout (RUN_hier10), publishes the same
 logits, class and confidence, and passes the self-test.
 
 ---
@@ -42,7 +42,7 @@ PicoRV32 from a boot ROM.
 | `python/ml/fixed_lstm.py` | Bit-exact Python model of the accelerator (64/64 golden vectors), used to compute the self-test reference |
 | `tb/accel` | The accelerator's clock gate: golden results, clock stops when idle, no glitches |
 | Gate-level, accelerator (`tb/gls/acc`) | The hardened accelerator netlist, clock tree and gate cell included |
-| Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists (RUN_hier8): same logits, class, confidence and S4 as RTL; boot message, self-test and both fail-safes pass (42 min) |
+| Gate-level, whole chip (`tb/gls/chip`) | `tb_top` on the final layout netlists (RUN_hier10): same logits, class, confidence and S4 as RTL, with the CPU sleeping between windows (ready pin on the same cycle as RTL); boot message, self-test and both fail-safes pass (41 min). The script first checks the layout's boot ROM holds today's firmware |
 
 `tb/system`, an older suite of hand-assembled partial SoCs, was retired on
 28 Nov 2026: it predated the real top level and had drifted from it. Its two
@@ -69,19 +69,22 @@ Four bugs were found this way that no block-level test could have:
 ## 3. Physical signoff (SKY130, LibreLane)
 
 Hierarchical build: CPU, LSTM accelerator and SICU hardened as macros,
-placed with the two SRAMs on the chip top. Current run: RUN_hier8 (28 Nov
-2026; replaces RUN_hier4 after the self-test and UART changes).
+placed with the two SRAMs on the chip top. Current run: RUN_hier10 (7 Dec
+2026: CPU sleep; RUN_hier8 before it added the self-test and UART changes).
+The worst setup path is the accelerator's start signal from the bus into the
+accelerator's own clock-gate latch; its slack moves with placement (+2.89 ns
+in RUN_hier8, +3.25 ns in RUN_hier9).
 
 | | |
 |---|---|
 | Die | 2000 x 1200 um (2.4 mm2) |
 | Macros | cpu_core 640x560, acc_core 520x420, sicu 460x400 um; SRAMs 2 KB weights, 1 KB data |
 | Clock | 33 ns (~30 MHz) |
-| Setup, worst corner | **+2.89 ns** |
+| Setup, worst corner | **+1.79 ns** |
 | Hold, worst corner | **+0.096 ns** |
 | Power | **~36 mW** (tt; 29-42 mW across the nine corners; default activity, see note) |
 | KLayout DRC / LVS / antenna | **0 / 0 / 0** |
-| Max-slew / max-cap warnings | 57 / 9 (not signoff errors; RUN_hier4 had 98 / 21) |
+| Max-slew / max-cap warnings | 67 / 11 (not signoff errors; RUN_hier4 had 98 / 21) |
 
 **Accelerator power, measured.** From switching activity recorded in a
 gate-level simulation of the hardened accelerator (tb/gls/acc, OpenSTA,
@@ -94,7 +97,11 @@ whole-chip gate-level run (`tb/gls/chip/run.sh power`, cycles
 400,000-420,000, firmware in its main loop, tt): **7.07 mW** -- flip-flops
 3.46 mW, clock tree 2.89 mW, logic 0.72 mW, leakage 0.2 uW. About 90% is
 the clock itself, so it is nearly the same whether the code computes or
-polls. That measurement is from before CPU sleep (next paragraph).
+polls. That measurement is from before CPU sleep (next paragraph), with
+the clock's activity taken from its SDC definition; taking it from the
+recording instead, as the script now does so that a stopped clock shows,
+gives 5.95 mW for the same running CPU. Compare windows within one
+method.
 
 **CPU sleep.** The firmware now stops the CPU's clock while it waits
 (SYS+0x14; a SKY130 clock-gate cell in the chip top, `rtl/soc_bus.sv`).
@@ -102,9 +109,14 @@ A new S4 window or a host self-test request restarts it; both are the
 latched flags the firmware already used, so none is missed. Per 10 s window
 the CPU is awake about 24,400 cycles for bookkeeping (mostly the weight
 scrub, measured in `tb_top`) plus ~101,000 for the forecast: about 4 ms,
-so it sleeps ~99.96% of the time and its average power should fall from
-~7 mW to a few uW. To confirm on the layout: `tb/gls/chip/run.sh power`
-with a recording window inside a sleep. The bus tests check the two rules
+so it sleeps ~99.96% of the time. Measured on RUN_hier10 from gate-level
+activity (`tb/gls/chip/run.sh power`, the clock's activity from the
+recording, tt): **5.95 mW awake, 0.18 uW asleep** (leakage only; every
+internal and switching term zero), so **~2.6 uW on average**, from ~6-7 mW
+before. Not included: the clock gate cell and the few top-level clock
+buffers ahead of it, which keep toggling (a few tens of uW, by the
+accelerator's ~7 uW per buffer), and the bus and ROM activity that polling
+used to cause, which sleep also removes. The bus tests check the two rules
 that keep the CPU from losing a bus handshake while its clock is stopped
 (each shown to fail when removed: without them one UART byte was sent 11
 times).
@@ -114,7 +126,7 @@ report of the earlier hierarchical run (RUN_hier2, 57-openroad-stapostpnr,
 nom_tt_025C_1v80) gives 36.5 mW total: clock tree 4.4 mW, flip-flops 5.0 mW,
 combinational 24.2 mW, macros 2.9 mW, leakage 28 uW. Activity is the tool's
 default, not a real workload; a VCD-driven report will refine it.
-RUN_hier8 gives 36.56 mW at nom_tt_025C_1v80 and 29.3-42.1 mW across the
+RUN_hier8 gave 36.56 mW at nom_tt_025C_1v80 and 29.3-42.1 mW across the
 nine corners (lowest at ss/100 C/1.60 V, highest at ff/-40 C/1.95 V). The
 single `power__total` in LibreLane's metrics.json, 42.09 mW, is that
 highest corner.
@@ -125,7 +137,7 @@ is the same with stub logic as with the full chip, KLayout reports zero on
 the same layout, and LVS is clean. **If the shuttle's precheck requires
 Magic DRC, this needs a waiver** — worth asking about early.
 
-Remaining: 57 max-slew and 9 max-cap warnings on the chip top (RUN_hier4
+Remaining: 67 max-slew and 11 max-cap warnings on the chip top (RUN_hier4
 had 98 and 21, the flat build 1,128 and 149). Not signoff errors, but they
 mean the timing numbers carry more uncertainty than the slack figures
 suggest. The worst is -0.32 ns of slew slack on one net inside the
@@ -187,10 +199,6 @@ updatable in flash; the code that loads them is not.
 power entry and precheck rules (including the Magic DRC waiver for the
 SRAMs). This is the main physical task left, and it depends on which
 shuttle the chip goes on.
-
-**CPU sleep.** The CPU busy-waits through each 10 s window. Letting it
-sleep between S4 scores, with its clock gated, is the largest power saving
-left.
 
 **Interface specifications not yet agreed with the receiver side:**
 

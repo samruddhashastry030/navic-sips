@@ -13,12 +13,12 @@ nothing in rev 1, section 9 says so.
 | | |
 |---|---|
 | Process | SKY130 (open PDK), standard cells sky130_fd_sc_hd, 1.8 V |
-| Die | 2.0 x 1.2 mm (hierarchical layout, RUN_hier8) |
+| Die | 2.0 x 1.2 mm (hierarchical layout, RUN_hier10) |
 | Clock | 33 ns (30.3 MHz), single clock domain |
 | CPU | PicoRV32, RV32IMC, firmware in a 2 KB on-chip ROM |
 | Memories | 2 KB weight SRAM (dual-port), 1 KB data SRAM |
 | Accelerator | LSTM 2 x 8, Q8.8, one multiplier, clock-gated; 101,100 cycles per forecast |
-| Power | ~36 mW at tt, flow estimate with default activity (no clock gating credited); measured: accelerator 3.28 mW active, 66 uW idle; CPU 7.07 mW running, clock stopped ~99.96% of the time while it waits (`docs/chip-results.md`) |
+| Power | ~36 mW at tt, flow estimate with default activity (no clock gating credited); measured: accelerator 3.28 mW active, 66 uW idle; CPU 5.95 mW awake, 0.18 uW asleep, asleep ~99.96% of the time, ~2.6 uW average (`docs/chip-results.md`) |
 | External parts | SPI NOR flash holding the weight image (READ 0x03, 24-bit address) |
 
 ---
