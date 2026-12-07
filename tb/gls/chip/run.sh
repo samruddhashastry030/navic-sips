@@ -10,8 +10,20 @@
 # measuring, firmware in its main loop), records the CPU macro's switching
 # for VCD_TO - VCD_FROM cycles (default 20,000), stops, and has OpenSTA
 # report the CPU's power at tt from that activity (needs `openroad`, inside
-# the LibreLane nix-shell). The CPU never sleeps today: this is what it
-# draws all the time, and so the most a sleep mode could save inside it.
+# the LibreLane nix-shell). Choose the window to record the CPU awake or
+# asleep (tb_top prints its sleep spans in RTL).
+#
+# The SDC is not read, on purpose. With the real clock defined, OpenSTA
+# takes the activity of every net in the clock network from the clock
+# definition ("clock activities are baked in", Power.cc), so a gated,
+# stopped clock still counts as toggling every 33 ns: asleep, a first run
+# reported the same 2.89 mW of clock power as awake, with zero data
+# switching. read_vcd needs some clock, so a virtual one (no source pins)
+# is defined instead: every net, the clock included, then takes its
+# activity from the recording. Clock-tree buffers are then reported under
+# Combinational, not Clock; compare totals. Awake, this gives 5.95 mW where
+# the SDC method gave 7.09 mW (it also models clock edge rates differently),
+# so compare windows only within one method.
 #
 # Netlists: the chip top from flow/librelane/hier/navic_sips_top/runs/$RUN,
 # and cpu_core, acc_core, sicu from their runs/$MACRO_RUN; the boot ROM and
@@ -59,16 +71,15 @@ if [ "$MODE" = power ]; then
   vvp -n power.vvp | grep -E "UART|recorded|FAIL"
   FINAL="$H/cpu_core/runs/$MACRO_RUN/final"
   SPEF="$(find "$FINAL/spef" -name '*.spef' | grep -i nom | head -1 || true)"
-  SDC="$(ls "$FINAL"/sdc/*.sdc | head -1)"
   cat > power_cpu.tcl <<TCL
 read_liberty $HD/lib/sky130_fd_sc_hd__tt_025C_1v80.lib
 read_db $FINAL/odb/cpu_core.odb
-read_sdc $SDC
 $( [ -n "$SPEF" ] && echo "read_spef $SPEF" )
+create_clock -name virtual -period 33
 read_vcd -scope tb_top/dut/u_cpu cpu.vcd
 report_power
 TCL
-  echo "=== CPU power over that window (tt, 33 ns clock, recorded activity)"
+  echo "=== CPU power over that window (tt; all activity, the clock included, from the recording)"
   openroad -exit power_cpu.tcl > power_cpu.log 2>&1 || { echo "openroad failed:"; tail -20 power_cpu.log; exit 1; }
   awk '/^Group/{p=1} p{print} p&&/^Total/{getline; print; p=0}' power_cpu.log
   exit 0
