@@ -40,6 +40,10 @@ CELLS=${CELLS:-"$HD/verilog/primitives.v $HD/verilog/sky130_fd_sc_hd.v"}
 cd "$HERE"
 R="$ROOT/rtl"
 make -C "$ROOT/fw" >/dev/null
+# The layout's boot ROM is gates, built from whichever firmware image the
+# run was synthesized with; the RTL reference below runs today's. Refuse a
+# mismatch instead of reporting it as a design difference.
+python3 "$ROOT/tb/gls/chip/check_rom.py" "$H/navic_sips_top/runs/$RUN/resolved.json" "$ROOT/fw/firmware.hex"
 cp "$ROOT/fw/firmware.hex" "$R/weights/lut_sigmoid.hex" "$R/weights/lut_tanh.hex" .
 python3 "$ROOT/tb/top/make_flash.py" "$R/weights/weights.hex" >/dev/null
 echo "netlists: ${NL[*]}" | tr ' ' '\n'

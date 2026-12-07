@@ -51,9 +51,24 @@ if not os.path.exists(os.path.join(ROOT, "rtl", "navic_sips_top.sv")):
     sys.exit("run from the repo root")
 
 RTL = "dir::../../../../rtl/"
+
+# The boot ROM is synthesized into gates from the firmware image, so a stale
+# fw/firmware.hex silently puts old firmware on the chip (RUN_hier9 got the
+# CPU-sleep hardware but firmware that never sleeps). Always rebuild it,
+# then point synthesis at a copy named by its hash, so every run records
+# exactly which firmware is in its ROM (tb/gls/chip/run.sh checks this).
+import hashlib, shutil, subprocess
+if subprocess.call(["make", "-s", "-C", os.path.join(ROOT, "fw")]) != 0:
+    sys.exit("firmware build failed (make -C fw)")
 for f in ("fw/firmware.hex", "rtl/weights/lut_sigmoid.hex", "rtl/weights/lut_tanh.hex"):
     if not os.path.exists(os.path.join(ROOT, f)):
-        sys.exit("missing " + f + " -- build it first (make -C fw)")
+        sys.exit("missing " + f)
+_fw = os.path.join(ROOT, "fw", "firmware.hex")
+FW_SHA = hashlib.sha256(open(_fw, "rb").read()).hexdigest()[:12]
+FW_ROM = os.path.join(HIER, "navic_sips_top", "rom", "firmware-%s.hex" % FW_SHA)
+os.makedirs(os.path.dirname(FW_ROM), exist_ok=True)
+shutil.copyfile(_fw, FW_ROM)
+print("boot ROM: %s" % os.path.relpath(FW_ROM, ROOT))
 
 CLOCK_NS = 33          # signoff
 PNR_NS = 27            # implementation target (same over-constraint as flat)
@@ -297,7 +312,7 @@ top.update({
                                         "navic_sips_regs.sv", "spi_master.sv",
                                         "uart_tx.sv")],
     "VERILOG_DEFINES": ["NAVIC_HIER"],
-    "SYNTH_PARAMETERS": ['FW_HEX="%s"' % os.path.join(ROOT, "fw", "firmware.hex")],
+    "SYNTH_PARAMETERS": ['FW_HEX="%s"' % FW_ROM],
     "MACROS": top_macros,
     "PDN_MACRO_CONNECTIONS": [
         "u_.*_sram VPWR VGND vccd1 vssd1",

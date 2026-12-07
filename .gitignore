@@ -27,3 +27,4 @@ tb/*.hex
 tb/top/*.hex
 tb/top/*.vvp
 tb/top/infer_trace.txt
+flow/librelane/hier/navic_sips_top/rom/
